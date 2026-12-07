@@ -85,6 +85,42 @@ export function extractMeta(pages) {
   return { reference: ref, title: call ? `${call} – hiánypótlás` : null, days: days ? Number(days) : null };
 }
 
+// A „Hiánypótlási pontok” mező szövege → pontok. Soronként egy pont; „Rövid cím | teljes szöveg” sorból cím + leírás
+// (ezt a formát kéri a ChatGPT-prompt, CHATGPT_PROMPT). A ChatGPT szokásos körítését eldobja: kódblokk, **félkövér**,
+// címsor, „Cím:”/„Leírás:”/„Title:” címke. Ha a szöveg számozott, a szám nélküli sor az előző pont folytatása.
+const NUM = /^\d+\s*[.)]\s*/;
+const LABEL = /^(rövid cím|cím|címe|title|leírás|description|teljes szöveg|szöveg)\s*:\s*/i;
+export function parsePoints(text) {
+  const lines = text.replace(/\*\*|__|`/g, "").split("\n").map((l) => l.trim()).filter((l) => l && !/^#/.test(l));
+  const numbered = lines.some((l) => NUM.test(l));
+  const items = [];
+  for (const l of lines) {
+    const t = l.replace(numbered ? NUM : /^(\d+\s*[.)]|[-–•*])\s*/, "").replace(/^[-–•*]\s*/, "").replace(LABEL, "").trim();
+    if (!numbered || NUM.test(l) || !items.length) items.push(t);
+    else if (t) items[items.length - 1] = !items.at(-1) ? t : items.at(-1) + (items.at(-1).includes(" | ") ? " " : " | ") + t;
+  }
+  return items.filter(Boolean).map((t) => {
+    const i = t.indexOf(" | ");
+    if (i < 0) return splitTitle(t);
+    const title = t.slice(0, i).trim(), desc = t.slice(i + 3).trim();
+    if (!desc || desc === title) return splitTitle(title);
+    return { ...splitTitle(title, 200), description: desc };
+  });
+}
+
+export const CHATGPT_PROMPT = `A csatolt PDF egy hiánypótlási felszólítás. Gyűjtsd ki belőle az összes pontot, amire a pályázónak dokumentumot kell beadnia vagy válaszolnia kell, a felszólítás sorrendjében.
+
+Minden pont pontosan EGY sor, így:
+1. Rövid cím | A pont teljes szövege szó szerint a felszólításból
+2. Rövid cím | A pont teljes szövege szó szerint a felszólításból
+
+Szabályok:
+- A rövid cím legfeljebb 8 szó, és azt mondja meg, mit kell beadni (pl. „Bankszámlakivonat az E-NH-2026-11 bizonylathoz”).
+- A | jel után a felszólítás szövege szó szerint, rövidítés és átfogalmazás nélkül. Ha a pont több bekezdés, akkor is egy sorba írd.
+- A felszólítás számozását kövesd: egy számozott pont = egy sor.
+- Semmi mást ne írj: se bevezetőt, se összegzést, se címsort, se félkövért, se „Cím:”, „Leírás:”, „Title:” vagy hasonló címkét.
+- A teljes listát egyetlen kódblokkba tedd, hogy egy gombbal másolható legyen.`;
+
 // Hosszú pontszövegből rövid cím + teljes leírás.
 export function splitTitle(text, max = 140) {
   if (text.length <= max) return { title: text, description: null };

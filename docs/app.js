@@ -2,7 +2,7 @@
    Adat: Supabase (táblák RLS-sel + Storage + egy Edge Function). Részletek: AGENTS.md
    XSS-védelem: minden DOM a h() segéddel épül, felhasználói szöveg csak text node-ként kerül ki. */
 
-import { pdfPages, extractPoints, extractMeta, splitTitle } from "./hp-parse.js";
+import { pdfPages, extractPoints, extractMeta, parsePoints, CHATGPT_PROMPT } from "./hp-parse.js";
 
 const cfg = window.PORTAL_CONFIG;
 // A munkamenet az alapértelmezett localStorage-ben él: az e-mailben kapott link új fülön is belépve nyílik.
@@ -93,9 +93,10 @@ const genPassword = () => {
 const slug = (s) => noAccents(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30);
 const initials = (s) => s.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
-// „1. Cégkivonat”, „2) …”, „- …” → a sorszámot/jelölőt levágjuk, a sorrend úgyis megmarad.
-// Hosszú pont (pl. a felszólításból beolvasott bekezdés): rövid cím + a teljes szöveg leírásként.
-const parsePoints = (text) => text.split("\n").map((l) => l.replace(/^\s*(\d+\s*[.)]|[-–•*])\s*/, "").trim()).filter(Boolean).map((t) => splitTitle(t));
+// A pontok mezője alatt: a ChatGPT-nek szánt szöveg másolása (a PDF-et a tanácsadó húzza be a ChatGPT-be, a választ ide illeszti).
+const gptHint = () => h("p", { class: "small", style: "margin:-.6rem 0 .6rem" },
+  h("button", { class: "btn quiet", type: "button", onclick: (ev) => run(ev.target, async () => { await navigator.clipboard.writeText(CHATGPT_PROMPT); toast("Másolva – illessze be a ChatGPT-be a PDF mellé, a választ pedig ide."); }) }, "ChatGPT-szöveg másolása"),
+  " PDF + ez a szöveg a ChatGPT-be, a válasza ide.");
 const ADVISOR = { name: "Nagy Henrietta", role: "vezető tanácsadó", photo: "img/henrietta.jpg" };
 const advisor = (cls) => h("div", { class: "advisor " + (cls || "") },
   h("img", { src: ADVISOR.photo, alt: ADVISOR.name, width: 96, height: 96 }),
@@ -426,6 +427,7 @@ async function newProjectDialog(presetClientId) {
     field("Pályázati azonosító", reference),
     deadlineFields(),
     field("Hiánypótlási pontok", pointsBox, "Soronként egy pont. Később is bővíthető."),
+    gptHint(),
   ], "Létrehozás", async (v) => {
     const proj = need(await sb.from("projects").insert({
       client_id: v.client_id, title: v.title.trim(), reference: v.reference.trim() || null,
@@ -668,11 +670,12 @@ async function downloadZip(project, points) {
 function addPointsDialog(project, points) {
   formModal("Pontok hozzáadása", [
     field("Új hiánypótlási pontok", h("textarea", { name: "points", rows: 6, required: true }), "Soronként egy pont."),
+    gptHint(),
   ], "Hozzáadás", async (v) => {
     const start = Math.max(0, ...points.map((p) => p.position));
     const pts = parsePoints(v.points);
     if (!pts.length) throw new Error("Írjon be legalább egy pontot.");
-    need(await sb.from("points").insert(pts.map((title, i) => ({ project_id: project.id, position: start + i + 1, title }))));
+    need(await sb.from("points").insert(pts.map((p, i) => ({ project_id: project.id, position: start + i + 1, ...p }))));
     refresh();
   });
 }
