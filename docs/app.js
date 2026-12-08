@@ -318,9 +318,11 @@ function loginView() {
       ev.preventDefault();
       const { username, password } = Object.fromEntries(new FormData(form));
       run(form.querySelector("button"), async () => {
-        const { error } = await sb.auth.signInWithPassword({
-          email: `${username.trim().toLowerCase()}@${cfg.authDomain}`, password,
-        });
+        // A levélből másolt jelszó végére gyakran szóköz kerül (kimérve 2026-12-08: egy ügyfél 9 próbája
+        // mind 1 karakterrel hosszabb volt). Előbb levágva próbáljuk, és csak ha az nem jó, úgy, ahogy beírta.
+        const email = `${username.trim().toLowerCase()}@${cfg.authDomain}`;
+        let { error } = await sb.auth.signInWithPassword({ email, password: password.trim() });
+        if (error && password !== password.trim()) ({ error } = await sb.auth.signInWithPassword({ email, password }));
         if (error) throw new Error(/Invalid login|invalid/i.test(error.message) ? "Hibás felhasználónév vagy jelszó." : error.message);
         await loadMe();
         if (!me) throw new Error("Ehhez a fiókhoz nem tartozik hozzáférés.");

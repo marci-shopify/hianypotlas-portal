@@ -63,6 +63,7 @@ funkciót építesz, először a szabályt írd meg SQL-ben és tedd tesztbe, cs
 | `supabase/functions/beta/` | A béta pontozó külön Edge Functionje: `index.ts` (kapu), `check.js` (az ügynök munkájának visszamérése), `tasks.js` (az ügynöknek kiadott útmutató). Lásd 13. pont. |
 | `supabase/config.toml` | Csak annyi, hogy a két function `verify_jwt = false` (saját maguk ellenőriznek). |
 | `scripts/sql.mjs` | SQL futtatása az éles adatbázison a Management API-n át. |
+| `scripts/logs.mjs` | Supabase-naplók olvasása: `node scripts/logs.mjs logins` = minden belépési kísérlet (siker/hiba, böngésző, hely, kérés hossza). Lásd 8. pont, „Az ügyfél nem tud belépni”. |
 | `scripts/setup.mjs` | Secretek, értesítés-bekötés, auth-beállítás, `config.js`; admin fiók. |
 | `scripts/import-pdf.mjs` | Projekt egy felszólítás-PDF-ből: `node scripts/import-pdf.mjs <pdf> "<Ügyfél neve>" [felhasználónév]`. Meglévő ügyfelet név/felhasználónév szerint megtalál, különben létrehozza – e-mail-cím és levél nélkül. |
 | `test/parse.test.mjs` | A PDF-felismerő próbája: `node test/parse.test.mjs <pdf> [várt pontszám]` (valódi ügyfél-PDF nem kerülhet a repóba). |
@@ -307,6 +308,19 @@ a portál nem használja; a Resendben „Failed” bejegyzésként maradt.)
 **Ügyfél elfelejtette a jelszavát.** Az admin az Ügyfelek oldalon „Belépési adatok elküldése” gombbal új jelszót ad (és a levelet onnan el is küldheti); nincs önkiszolgáló
 jelszó-visszaállítás (szándékosan: a fiókokhoz nem tartozik ellenőrzött e-mail-cím).
 
+**Az ügyfél nem tud belépni („Hibás felhasználónév vagy jelszó”), pedig a kiküldött adatok jók.** Ne adj reflexből
+új jelszót – előbb nézd meg, mit küld: `node scripts/logs.mjs logins 48`. A sor `len` értéke a kérés hossza:
+**65 + felhasználónév hossza + jelszó hossza** (a generált jelszó 14 karakter). Ha a hibás próbák `len`-je pont 1-gyel
+több a vártnál, a jelszó végére szóköz került a levélből másoláskor. A felhasználónév létezését a válaszidő mutatja
+(`auth_logs`, `duration`): nem létező névnél 1–10 ms, létezőnél rossz jelszóval 80 ms fölött (bcrypt) – de egy hosszabb
+szünet utáni első kérés nem létező névnél is lehet 90–150 ms, ezért a második-harmadik próbát nézd.
+*Kimérve 2026-12-08:* egy ügyfél 9 próbája (Edge és Firefox, két különböző jelszóval) mind `len=95` volt a 94 helyett,
+80 ms fölötti válaszidővel → jó felhasználónév, 1 karakterrel hosszabb jelszó. Azóta a belépés előbb a levágott
+(`trim`) jelszóval próbál, és csak ha az nem jó, a beírttal (`loginView()` az `app.js`-ben; helyben, böngészőben mérve:
+szóközös jelszónál két kérés megy, az első levágva). **Nem kimért:** hogy az ügyfél levelezője miért tesz oda szóközt
+(gyanú: az asztali Outlook nem ismeri a `white-space: pre-line`-t, a sorok egy bekezdéssé folynak össze, és a kijelölés
+viszi a szót követő szóközt), és hogy az ügyfél a javítás után valóban belépett-e – ezt a `logins` kimenete mutatja meg.
+
 **Átköltöztetés másik Supabase-fiókba** (pl. a vállalkozás saját nevére). Vagy a projekt átadása az
 irányítópulton (Project Settings → Transfer project), vagy új projekt: `.env` új tokennel és ref-fel →
 `node scripts/sql.mjs supabase/migrations/20261119000000_init.sql` → function telepítése →
@@ -334,6 +348,8 @@ az új projektbe nem kerülnek át maguktól.
 | PDF-ből kinyert szöveg összehasonlítása | A pdf.js a szavakba szóközt tesz („va gy”, „minő sül”), a sorok közé lábjegyzetszám ékelődik | Csak betűkön és számokon hasonlíts (`norm()` a `check.js`-ben); idézetnél `[…]` a beékelődés helyén |
 | Supabase-js importálása a repón kívüli scriptből | `dist/module/index.js` nem létezik | Az ESM belépési pont `dist/index.mjs` |
 | Ablakméret állítása automatizált Chrome-ban | Az `innerWidth` nem követi | Azonos eredetű `<iframe>` a kívánt szélességgel, abban mérj |
+| Belépési napló keresése az adatbázisban | Az `auth.audit_log_entries` tábla üres; a Management API `logs.all` végpontja megszűnt (410) | `scripts/logs.mjs` (`…/analytics/endpoints/logs`, ClickHouse SQL, egyetlen `logs` tábla, `source = 'auth_logs'`/`'edge_logs'`, mezők `log_attributes['…']`; `select *` tiltott, pár kérés után 429) |
+| Sikertelen belépés a naplóban | A beírt felhasználónév sehol nem látszik (csak sikeres belépésnél) | A kérés hosszából és a válaszidőből következtess – 8. pont |
 | Resend API-kulcs listázásra | 401 „restricted to only send emails” (a kulcs csak küldésre jó) | A kézbesítést a Resend felületén (Emails) nézd meg |
 
 ## 10. Ismert korlátok
